@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs before every push: the identity that pushes must be the personal one.
+set -uo pipefail
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+source "$here/../lib.sh"
+gate_identity GIT_COMMITTER_IDENT || exit 1
+exit 0

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs before every commit: identity, then secrets, then tests. Cheap checks first.
+set -uo pipefail
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+source "$here/../lib.sh"
+gate_identity GIT_AUTHOR_IDENT || exit 1
+gate_secrets || exit 1
+gate_tests || exit 1
+exit 0
