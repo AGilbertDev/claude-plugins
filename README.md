@@ -80,7 +80,7 @@ Skills then show up namespaced by plugin, for example `/workflow:pipeline` and `
 
 ## Any harness, any model
 
-The plugins are for Claude Code. The same conventions also reach any other agent (Codex, OpenCode, Aider, whatever comes next) through plain files, with no plugin system involved.
+The plugins are for Claude Code. The same conventions also reach any other agent (Codex, OpenCode, whatever comes next) through plain files, with no plugin system involved.
 
 **Conventions and skills.** `scripts/agent-kit sync <project>` writes the core conventions into the project's `AGENTS.md`, between marker comments, and copies each skill into `.agents/skills/<plugin>-<skill>/` as a plain Agent Skills folder. Codex and OpenCode read both. Claude Code does not read `.agents/skills`, so a project that also enables the plugin sees no duplicate skills. Its session-start hook also skips the core when the project's `CLAUDE.md` already imports an `AGENTS.md` that carries it. References such as `/workflow:spec` become `workflow-spec`. `scripts/agent-kit check <project>` exits 1 when a copy has drifted, so CI can hold the line. Edit this repository, never the copies.
 
