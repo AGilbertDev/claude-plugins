@@ -39,6 +39,18 @@ check "env override of author name is caught" 1 "$(commit "$TMP/envov" GIT_AUTHO
 mkrepo custom Bob https://github.com/Bob/x.git 'echo ok'
 check "AGD_GIT_NAME changes the expected name" 0 "$(commit "$TMP/custom" AGD_GIT_NAME=Bob)"
 
+mkrepo noreply "Alexandre Gilbert" "$ME" 'echo ok'
+git -C "$TMP/noreply" config user.email 'agilbertdev@users.noreply.github.com'
+check "same display name as work, personal noreply email passes" 0 "$(commit "$TMP/noreply")"
+mkrepo workmail "Alexandre Gilbert" "$ME" 'echo ok'
+git -C "$TMP/workmail" config user.email 'alex@corp.example'
+check "same display name as work, work email is blocked" 1 "$(commit "$TMP/workmail")"
+mkrepo extra "Alexandre Gilbert" "$ME" 'echo ok'
+git -C "$TMP/extra" config user.email 'me@mail.example'
+check "unlisted personal email is blocked" 1 "$(commit "$TMP/extra")"
+git -C "$TMP/extra" config --add agd.personalEmail '*@mail.example'
+check "agd.personalEmail adds an allowed pattern" 0 "$(commit "$TMP/extra")"
+
 # ---- secrets ----
 sec() { # repo file content -> commit code with that file staged
   ( cd "$TMP/$1" && mkdir -p "$(dirname "$2")" && echo "$3" > "$2" && git add -f "$2" ); commit "$TMP/$1"; }

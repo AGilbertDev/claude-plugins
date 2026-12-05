@@ -17,31 +17,46 @@ gate_remote_owner() {
     | sed -E 's#^[a-z+]+://([^@]*@)?[^/]+/##; s#^[^@]+@[^:]+:##; s#/[^/]*$##; s#^.*/##'
 }
 
-# Block when the identity git would use is not the personal one, but only in a
+# Block when the identity git would use is not a personal one, but only in a
 # repository whose origin sits under my own account. Anything else passes: blocking
 # a legitimate commit in somebody else's repository costs far more than missing one
-# of mine before its first push. Argument: GIT_AUTHOR_IDENT (commit) or
-# GIT_COMMITTER_IDENT (push). `git var` includes GIT_AUTHOR_NAME style overrides,
-# which a user.name check misses. Override the expected name with AGD_GIT_NAME.
+# of mine before its first push.
+#
+# An identity is personal when its name is the expected one (AGD_GIT_NAME, default
+# AGilbertDev) OR its email matches a personal pattern. The email test is needed
+# because the work identity can share a display name with the personal one, so a
+# name alone cannot tell them apart. Patterns come from `git config agd.personalEmail`
+# (repeatable, shell globs) and default to *@users.noreply.github.com. Keeping the
+# patterns in git config keeps any employer's address out of this public repository.
+#
+# Argument: GIT_AUTHOR_IDENT (commit) or GIT_COMMITTER_IDENT (push). `git var`
+# includes GIT_AUTHOR_NAME style overrides, which a user.name check misses.
 gate_identity() {
   local var=${1:-GIT_AUTHOR_IDENT}
   local expected="${AGD_GIT_NAME:-AGilbertDev}" owner_expected="${AGD_GIT_OWNER:-${AGD_GIT_NAME:-AGilbertDev}}"
-  local owner ident name
+  local owner ident name email pats pat
   owner="$(gate_remote_owner)"
   [ -z "$owner" ] && return 0
   [ "$owner" != "$owner_expected" ] && return 0
   ident="$(git var "$var" 2>/dev/null)" || return 0
   name="${ident%% <*}"
-  if [ -n "$name" ] && [ "$name" != "$expected" ]; then
-    {
-      echo "Blocked: git identity is '$name', not the personal identity '$expected'."
-      echo "This is a personal repo. Set the local identity, then retry:"
-      echo "  git config user.name \"$expected\""
-      echo "  git config user.email \"<your personal email>\""
-    } >&2
-    return 1
-  fi
-  return 0
+  email="${ident#*<}"; email="${email%%>*}"
+  [ -z "$name" ] && return 0
+  [ "$name" = "$expected" ] && return 0
+  pats="$(git config --get-all agd.personalEmail 2>/dev/null || true)"
+  [ -z "$pats" ] && pats='*@users.noreply.github.com'
+  while IFS= read -r pat; do
+    # shellcheck disable=SC2254
+    case "$email" in $pat) return 0 ;; esac
+  done <<<"$pats"
+  {
+    echo "Blocked: git identity is '$name <$email>', which is not a personal identity."
+    echo "This is a personal repo. Set the local identity, then retry:"
+    echo "  git config user.name \"$expected\""
+    echo "  git config user.email \"<your personal email>\""
+    echo "Or allow another personal address: git config --global --add agd.personalEmail '<glob>'"
+  } >&2
+  return 1
 }
 
 # Block a commit that stages a secrets file. .env.example is allowed on purpose.
