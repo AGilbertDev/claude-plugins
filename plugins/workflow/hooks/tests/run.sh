@@ -85,5 +85,15 @@ check 0 "another owner over https"        "$(feed $g Bash command '"git commit -
 check 0 "another owner over ssh"          "$(feed $g Bash command '"git commit -m x"' "$TMP/employer-ssh")"
 check 0 "no remote at all"                "$(feed $g Bash command '"git commit -m x"' "$TMP/noremote")"
 
+# ---- session-core: print the core, unless the project already carries it ----
+sc="$HOOKS/session-core.sh"
+core_out() { ( cd "$1" && CLAUDE_PROJECT_DIR="$1" bash "$sc" ) | wc -c; }
+mkdir -p "$TMP/sc-plain" "$TMP/sc-vendored" "$TMP/sc-marked-no-import"
+printf '<!-- agent-kit:core:start -->\nx\n<!-- agent-kit:core:end -->\n' | tee "$TMP/sc-vendored/AGENTS.md" > "$TMP/sc-marked-no-import/AGENTS.md"
+printf '@AGENTS.md\n' > "$TMP/sc-vendored/CLAUDE.md"
+[ "$(core_out "$TMP/sc-plain")" -gt 100 ]; check 0 "session-core prints the core in a plain project" "$?"
+check 0 "session-core is silent when AGENTS.md carries it and CLAUDE.md imports it" "$(core_out "$TMP/sc-vendored")"
+[ "$(core_out "$TMP/sc-marked-no-import")" -gt 100 ]; check 0 "session-core still prints when CLAUDE.md does not import AGENTS.md" "$?"
+
 echo "hooks: $pass passed, $fail failed"
 [ "$fail" = 0 ]

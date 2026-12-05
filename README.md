@@ -9,6 +9,7 @@ My Claude Code plugins. A marketplace named `agilbertdev` that holds one plugin 
 - [Plugins](#plugins)
 - [Try it](#try-it)
 - [Adding it to one of my projects](#adding-it-to-one-of-my-projects)
+- [Any harness, any model](#any-harness-any-model)
 - [Update](#update)
 - [Repository layout](#repository-layout)
 - [Migration status](#migration-status)
@@ -77,6 +78,16 @@ The identity guard is written to survive that mistake. It reads the owner out of
 
 Skills then show up namespaced by plugin, for example `/workflow:pipeline` and `/nuxt-conventions:styling`, and agents as `workflow:unit-test`. Project scope writes the enablement into `.claude/settings.json`, so it is committed and travels with the clone. Check what a plugin costs in context with `claude plugin details workflow@agilbertdev`.
 
+## Any harness, any model
+
+The plugins are for Claude Code. The same conventions also reach any other agent (Codex, OpenCode, Aider, whatever comes next) through plain files, with no plugin system involved.
+
+**Conventions and skills.** `scripts/agent-kit sync <project>` writes the core conventions into the project's `AGENTS.md`, between marker comments, and copies each skill into `.agents/skills/<plugin>-<skill>/` as a plain Agent Skills folder. Codex and OpenCode read both. Claude Code does not read `.agents/skills`, so a project that also enables the plugin sees no duplicate skills. Its session-start hook also skips the core when the project's `CLAUDE.md` already imports an `AGENTS.md` that carries it. References such as `/workflow:spec` become `workflow-spec`. `scripts/agent-kit check <project>` exits 1 when a copy has drifted, so CI can hold the line. Edit this repository, never the copies.
+
+**Gates.** `gates/install.sh <repo>` turns on three git hooks. In a repository I own, the commit identity must be the personal one. No secrets file gets committed. The test script must pass. Git runs them, so they hold for any tool, and they read the real staged files and the real identity instead of parsing a command string. An identity forced through `GIT_AUTHOR_NAME` is caught too. One limit, `git commit --no-verify` skips a client-side hook, so the same checks belong in CI and in branch protection.
+
+**What stays Claude-only.** The plugin hooks and the `unit-test` agent. The deny rules in `plugins/workflow/settings.json` stop the agent from *reading* a secrets file, and git has no equivalent, so each harness needs its own permission setting for that.
+
 ## Update
 
 ```bash
@@ -92,9 +103,12 @@ Every project picks the new version up on its next session. No pointer to bump, 
 .claude-plugin/marketplace.json       the marketplace, listing the plugins below
 plugins/workflow/                     .claude-plugin/plugin.json, skills/, agents/, hooks/, settings.json
 plugins/nuxt-conventions/             .claude-plugin/plugin.json, skills/, agents/
+scripts/agent-kit                     copies the core and the skills into any project, with a drift check
+gates/                                git hooks for identity, secrets and tests, with install.sh
+AGENTS.md                             instructions for any agent working in this repository
 ```
 
-Validate any change before pushing with `claude plugin validate .`.
+Validate any change before pushing with `claude plugin validate .`, then run the three test suites listed in `AGENTS.md`.
 
 ## License
 

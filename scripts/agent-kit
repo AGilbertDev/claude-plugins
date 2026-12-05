@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Put this kit's conventions into a project in a form every agent harness reads.
+
+  agent-kit sync  <project> [--plugin P ...] [--skill S ...] [--no-core]
+  agent-kit check <project> [same options]     exit 1 when the project has drifted
+
+What it writes, and nothing else:
+  AGENTS.md                   the core conventions, between two marker comments
+  .agents/skills/<plugin>-<skill>/   each skill, as a plain Agent Skills folder
+  .agents/agent-kit.json      the skills it owns, so a skill dropped from the list is removed
+
+Codex and OpenCode read .agents/skills. Claude Code does not, so a project that also
+enables the Claude plugin sees no duplicates. Skills are renamed <plugin>-<skill> so
+they cannot collide with another skill, and references such as /workflow:spec become
+workflow-spec. Edit the kit, never the copies: `check` runs in CI to catch drift.
+"""
+import argparse
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent.parent
+START = "<!-- agent-kit:core:start -->"
+END = "<!-- agent-kit:core:end -->"
+MANIFEST = ".agents/agent-kit.json"
+SKILLS_DIR = ".agents/skills"
+
+
+class KitError(Exception):
+    pass
+
+
+def plugin_names(kit):
+    return sorted(p.name for p in (kit / "plugins").iterdir() if p.is_dir())
+
+
+def neutral(text, kit):
+    """Turn /plugin:skill and plugin:skill into plugin-skill for this kit's plugins."""
+    names = "|".join(re.escape(n) for n in plugin_names(kit))
+    return re.sub(rf"(?<![\w-])/?({names}):([a-z][a-z0-9-]*)", r"\1-\2", text)
+
+
+def rename_skill(text, new_name):
+    """Set the frontmatter name so it matches the vendored folder name."""
+    return re.sub(r"(?m)\A(---\n(?:.*\n)*?)name:[ \t]*.*$", rf"\1name: {new_name}", text, count=1)
+
+
+def collect(kit, plugins, skills):
+    """Map vendored skill name -> source folder."""
+    found, seen = {}, set()
+    for plugin in plugins:
+        root = kit / "plugins" / plugin / "skills"
+        if not root.is_dir():
+            raise KitError(f"plugin '{plugin}' has no skills folder")
+        for d in sorted(root.iterdir()):
+            if not (d / "SKILL.md").is_file():
+                continue
+            seen.add(d.name)
+            if skills and d.name not in skills:
+                continue
+            name = f"{plugin}-{d.name}"
+            if name in found:
+                raise KitError(f"two skills are named {name}")
+            found[name] = d
+    missing = set(skills or []) - seen
+    if missing:
+        raise KitError(f"no such skill: {', '.join(sorted(missing))}")
+    return found
+
+
+def expected(kit, project, plugins, skills, core):
+    """Every file the project should hold, as {relative path: bytes}."""
+    files = {}
+    if core:
+        block = f"{START}\n{neutral((kit / 'plugins/workflow/core.md').read_text(), kit).strip()}\n{END}\n"
+        agents = project / "AGENTS.md"
+        if agents.exists():
+            text = agents.read_text()
+            if START in text and END in text:
+                text = re.sub(re.escape(START) + r".*?" + re.escape(END) + r"\n?", lambda _: block, text, flags=re.S)
+            else:
+                text = text.rstrip("\n") + "\n\n" + block
+        else:
+            text = f"# {project.resolve().name}\n\n{block}"
+        files["AGENTS.md"] = text.encode()
+    found = collect(kit, plugins, skills)
+    for name, src in found.items():
+        for f in sorted(p for p in src.rglob("*") if p.is_file()):
+            rel = f"{SKILLS_DIR}/{name}/{f.relative_to(src).as_posix()}"
+            data = f.read_bytes()
+            if f.suffix == ".md":
+                text = neutral(data.decode(), kit)
+                if f.name == "SKILL.md":
+                    text = rename_skill(text, name)
+                data = text.encode()
+            files[rel] = data
+    files[MANIFEST] = (json.dumps({"skills": sorted(found), "core": core}, indent=2) + "\n").encode()
+    return files
+
+
+def owned_skills(project):
+    m = project / MANIFEST
+    return set(json.loads(m.read_text()).get("skills", [])) if m.exists() else set()
+
+
+def diff(kit, project, plugins, skills, core):
+    want = expected(kit, project, plugins, skills, core)
+    problems = []
+    for rel, data in want.items():
+        p = project / rel
+        if not p.exists():
+            problems.append(f"missing  {rel}")
+        elif p.read_bytes() != data:
+            problems.append(f"differs  {rel}")
+    for name in owned_skills(project) - {Path(r).parts[2] for r in want if r.startswith(SKILLS_DIR)}:
+        problems.append(f"stale    {SKILLS_DIR}/{name}")
+    return want, problems
+
+
+def sync(kit, project, plugins, skills, core):
+    want, problems = diff(kit, project, plugins, skills, core)
+    for line in problems:
+        if line.startswith("stale"):
+            shutil.rmtree(project / line.split()[1], ignore_errors=True)
+    for rel, data in want.items():
+        p = project / rel
+        if not p.exists() or p.read_bytes() != data:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+    return problems
+
+
+def main(argv=None, kit=KIT):
+    ap = argparse.ArgumentParser(prog="agent-kit", description=__doc__.split("\n")[0])
+    ap.add_argument("command", choices=["sync", "check"])
+    ap.add_argument("project", type=Path)
+    ap.add_argument("--plugin", action="append", help="plugin to take skills from (default: all)")
+    ap.add_argument("--skill", action="append", help="only these skills (default: all of the plugins')")
+    ap.add_argument("--no-core", action="store_true", help="leave AGENTS.md alone")
+    a = ap.parse_args(argv)
+    try:
+        if not a.project.is_dir():
+            raise KitError(f"{a.project} is not a directory")
+        plugins = a.plugin or plugin_names(kit)
+        args = (kit, a.project, plugins, a.skill, not a.no_core)
+        if a.command == "check":
+            _, problems = diff(*args)
+            for line in problems:
+                print(line)
+            print("in sync" if not problems else f"{len(problems)} difference(s): run agent-kit sync")
+            return 1 if problems else 0
+        changed = sync(*args)
+        print(f"synced {a.project}: {len(changed)} change(s)")
+        return 0
+    except KitError as e:
+        print(f"agent-kit: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
