@@ -50,6 +50,9 @@ git -C "$TMP/extra" config user.email 'me@mail.example'
 check "unlisted personal email is blocked" 1 "$(commit "$TMP/extra")"
 git -C "$TMP/extra" config --add agd.personalEmail '*@mail.example'
 check "agd.personalEmail adds an allowed pattern" 0 "$(commit "$TMP/extra")"
+mkrepo alexh AlexHubelia "$ME" 'echo ok'
+git -C "$TMP/alexh" config user.email 'alex@corp.example'
+check "the work identity (AlexHubelia) is blocked in a personal repo" 1 "$(commit "$TMP/alexh")"
 
 # ---- secrets ----
 sec() { # repo file content -> commit code with that file staged
